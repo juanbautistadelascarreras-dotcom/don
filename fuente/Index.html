@@ -380,12 +380,22 @@ function teclado(){
   });
 }
 function pintaPuntos(){ $$('#clPuntos i').forEach((e,i)=>e.classList.toggle('on',i<pin.length)) }
+function teclaBloqueada(si){ $$('#clTecl button').forEach(b=>{ b.disabled=si; b.style.opacity=si?.35:1 }) }
 let modoPin='login';
 async function enviarPin(){
   const p=pin; pin=''; pintaPuntos();
   const r= modoPin==='nuevo' ? await API.call('apiSetPin',p) : await API.call('apiLogin',p);
   if(r&&r.ok){ S.token=r.token; LS.set('don_token',r.token); abrir(); }
-  else { const d=$('#clPuntos'); d.classList.add('mal'); setTimeout(()=>d.classList.remove('mal'),420); $('#clPie').textContent='Esa no es. Probá de nuevo.' }
+  else {
+    const d=$('#clPuntos'); d.classList.add('mal'); setTimeout(()=>d.classList.remove('mal'),420);
+    const pie=$('#clPie');
+    if(r&&r.bloqueado){
+      pie.textContent='Demasiados intentos. La clave queda bloqueada quince minutos.';
+      teclaBloqueada(true); setTimeout(()=>{ teclaBloqueada(false); pie.textContent='' },900000);
+    } else if(r&&typeof r.restan==='number'&&r.restan<=2){
+      pie.textContent='Esa no es. Queda'+(r.restan===1?' un intento':'n '+r.restan+' intentos')+' antes del bloqueo.';
+    } else pie.textContent='Esa no es. Probá de nuevo.';
+  }
 }
 
 /* ============ Arranque ============ */
