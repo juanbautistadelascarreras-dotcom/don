@@ -115,23 +115,36 @@ function fecha_(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
 }
 
+/* Los dos teléfonos escriben en la misma planilla. Sin candado, dos guardados
+   simultáneos se pisan: cada uno borra la hoja Resumen entera y la reescribe. */
+function conCandado_(fn) {
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(20000); } catch (e) { return { ok: false, ocupado: true }; }
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
 function apiSaveDay(token, d, resumen) {
   if (!valido_(token)) return { ok: false };
-  var ss = getSS_(), h = ss.getSheetByName('Dias');
-  var fila = [d.f, d.sang, d.sens, d.asp, d.t === null ? '' : d.t, d.th || '',
-              d.alt ? 1 : 0, d.pico ? 1 : 0, d.d1 ? 1 : 0, d.nota || '', d.por || '', new Date()];
-  var n = buscar_(h, d.f);
-  if (n) h.getRange(n, 1, 1, COL.length).setValues([fila]);
-  else { h.appendRow(fila); ordenar_(h); }
-  if (resumen) escribirResumen_(ss, resumen);
-  return { ok: true };
+  return conCandado_(function () {
+    var ss = getSS_(), h = ss.getSheetByName('Dias');
+    var fila = [d.f, d.sang, d.sens, d.asp, d.t === null ? '' : d.t, d.th || '',
+                d.alt ? 1 : 0, d.pico ? 1 : 0, d.d1 ? 1 : 0, d.nota || '', d.por || '', new Date()];
+    var n = buscar_(h, d.f);
+    if (n) h.getRange(n, 1, 1, COL.length).setValues([fila]);
+    else { h.appendRow(fila); ordenar_(h); }
+    if (resumen) escribirResumen_(ss, resumen);
+    return { ok: true };
+  });
 }
-function apiDeleteDay(token, f) {
+function apiDeleteDay(token, f, resumen) {
   if (!valido_(token)) return { ok: false };
-  var h = getSS_().getSheetByName('Dias');
-  var n = buscar_(h, f);
-  if (n) h.deleteRow(n);
-  return { ok: true };
+  return conCandado_(function () {
+    var ss = getSS_(), h = ss.getSheetByName('Dias');
+    var n = buscar_(h, f);
+    if (n) h.deleteRow(n);
+    if (resumen) escribirResumen_(ss, resumen);
+    return { ok: true };
+  });
 }
 function buscar_(h, f) {
   if (h.getLastRow() < 2) return 0;

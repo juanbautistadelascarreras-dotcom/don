@@ -226,6 +226,7 @@ nav button.on svg{transform:translateY(-2px) scale(1.12)}
         <textarea class="nota" id="cNota" rows="2" placeholder="Una línea, si querés."></textarea>
       </div>
       <button class="guardar" id="bGuardar">Guardar el día</button>
+      <button id="bBorrar" hidden style="display:block;margin:12px auto 0;background:none;border:0;color:var(--tinta2);font-size:.9rem;text-decoration:underline;text-underline-offset:3px">Borrar este día</button>
     </div>
     <p class="pie">Esta app registra y estima. No decide nada: las reglas de cada método se aprenden y se corrigen con una instructora certificada.</p>
   </section>
@@ -294,8 +295,8 @@ const Demo={
 };
 
 /* ============ Estado ============ */
-let S={ dias:{}, token:LS.get('don_token',''), quien:LS.get('don_quien','M'), url:'', hoja:'cr', verCiclo:null };
-const HOY=iso(new Date());
+let S={ dias:{}, token:LS.get('don_token',''), quien:LS.get('don_quien',''), url:'', hoja:'cr', verCiclo:null };
+let HOY=iso(new Date());
 
 /* ============ Fechas ============ */
 function iso(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0') }
@@ -410,7 +411,42 @@ async function iniciar(){
 }
 function abrir(){
   $('#clave').classList.add('off');
-  setTimeout(()=>{ $('#clave').style.display='none'; $('#app').hidden=false; $('#nav').hidden=false; pintaTodo(); },420);
+  setTimeout(()=>{ $('#clave').style.display='none'; $('#app').hidden=false; $('#nav').hidden=false; pintaTodo();
+    if(!S.quien) pideQuien(); },420);
+}
+
+/* Una app instalada no recarga: suspende. Si no se vuelve a mirar la fecha, a las
+   00:05 se seguiría cargando el día de ayer, o el de hace tres días. */
+function revisaDia(){
+  const ahora=iso(new Date());
+  if(ahora===HOY) return;
+  HOY=ahora;
+  if($('#app').hidden) return;
+  cargaForm(); pintaTodo();
+  toast('Cambió el día. Ahora estás cargando el '+largo(HOY).toLowerCase()+'.');
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) revisaDia() });
+window.addEventListener('focus',revisaDia);
+setInterval(revisaDia,60000);
+
+/* Quién carga. Se pregunta una sola vez por teléfono: esa letra es la que después
+   dice quién observó cada día. */
+function pideQuien(){
+  const o=document.createElement('div');
+  o.style.cssText='position:fixed;inset:0;z-index:95;display:grid;place-items:center;background:var(--lino);padding:24px';
+  o.innerHTML='<div style="text-align:center;max-width:340px">'
+    +'<div style="font-family:var(--serif);font-size:1.7rem;color:var(--tinta);margin-bottom:8px">¿Quién sos?</div>'
+    +'<div style="color:var(--tinta2);font-size:.95rem;line-height:1.5;margin-bottom:24px">Queda guardado en este teléfono. Es lo que firma cada día que cargues.</div>'
+    +'<div style="display:flex;gap:14px"></div></div>';
+  const fila=o.querySelector('div > div:last-child');
+  [['M','María'],['J','Juamba']].forEach(([q,n])=>{
+    const b=document.createElement('button');
+    b.textContent=n;
+    b.style.cssText='flex:1;padding:20px 0;border:1px solid var(--linea);border-radius:16px;background:var(--leche);font-family:var(--serif);font-size:1.3rem;color:var(--tinta)';
+    b.onclick=()=>{ S.quien=q; LS.set('don_quien',q); o.remove(); pintaQuien() };
+    fila.appendChild(b);
+  });
+  document.body.appendChild(o);
 }
 
 /* ============ Formulario ============ */
@@ -442,21 +478,59 @@ function pintaForm(){
   const g=$('#bGuardar'), hay=S.dias[HOY];
   g.textContent = hay ? 'Actualizar el día' : 'Guardar el día';
   g.classList.toggle('listo', !!hay);
+  $('#bBorrar').hidden = !hay;
 }
+/* Doble toque en vez de confirm(): dentro del iframe de Apps Script un diálogo
+   nativo puede quedar bloqueado, y uno que no aparece es peor que ninguno. */
+let borrarArmado=false, borrarReloj=null;
+$('#bBorrar').onclick=async()=>{
+  if(!S.dias[HOY]) return;
+  if(!borrarArmado){
+    borrarArmado=true;
+    $('#bBorrar').textContent='Tocá otra vez para borrar. No se puede deshacer.';
+    clearTimeout(borrarReloj);
+    borrarReloj=setTimeout(()=>{ borrarArmado=false; $('#bBorrar').textContent='Borrar este día' },4000);
+    return;
+  }
+  clearTimeout(borrarReloj); borrarArmado=false; $('#bBorrar').textContent='Borrar este día';
+  const previo=S.dias[HOY];
+  delete S.dias[HOY];
+  const b=$('#bBorrar'); b.disabled=true;
+  try{
+    const r=await API.call('apiDeleteDay', S.token, HOY, resumen());
+    if(!r||!r.ok) throw new Error('no');
+    toast('Día borrado.');
+  }catch(e){ S.dias[HOY]=previo; toast('No se pudo borrar. Probá de nuevo.') }
+  finally{ b.disabled=false; cargaForm(); pintaTodo() }
+};
 $('#cAlt').onclick=()=>{F.alt=!F.alt;pintaForm()};
 $('#cD1').onclick =()=>{F.d1 =!F.d1; pintaForm()};
 $('#bGuardar').onclick=async()=>{
+  revisaDia();
   if(F.sang===null&&F.sens===null&&F.asp===null&&!$('#cTemp').value){ toast('Marcá al menos una cosa.'); return }
-  const t=parseFloat(String($('#cTemp').value).replace(',','.'));
+  const crudo=String($('#cTemp').value).trim();
+  const t=parseFloat(crudo.replace(',','.'));
+  if(crudo && (isNaN(t)||t<35||t>38.5)){ toast('Esa temperatura no parece de un cuerpo. Revisala.'); return }
   const d={ f:HOY, sang:F.sang===null?0:F.sang, sens:F.sens===null?0:F.sens, asp:F.asp===null?0:F.asp,
     t: isNaN(t)?null:t, th:$('#cHora').value||'', alt:F.alt, d1:F.d1,
     pico:(S.dias[HOY]&&S.dias[HOY].pico)||false, nota:$('#cNota').value.trim(), por:S.quien };
+  const previo=S.dias[HOY];
   S.dias[HOY]=d;
-  $('#bGuardar').disabled=true;
-  await API.call('apiSaveDay', S.token, d, resumen());
-  $('#bGuardar').disabled=false;
-  toast('Listo. Día guardado.');
-  pintaTodo();
+  const g=$('#bGuardar'); g.disabled=true;
+  try{
+    const r=await API.call('apiSaveDay', S.token, d, resumen());
+    if(!r||!r.ok) throw new Error(r&&r.ocupado?'ocupado':'rechazado');
+    toast('Listo. Día guardado.');
+  }catch(e){
+    /* Si no entró, el estado local no puede mentir diciendo que sí. */
+    if(previo) S.dias[HOY]=previo; else delete S.dias[HOY];
+    toast(String(e&&e.message)==='ocupado'
+      ? 'Están guardando los dos a la vez. Esperá unos segundos y probá otra vez.'
+      : 'No se pudo guardar. Fijate la conexión y probá de nuevo.');
+  }finally{
+    g.disabled=false;
+    pintaTodo();
+  }
 };
 /* Tabla lista para la planilla: una fila por día, con el ciclo y el día del ciclo ya calculados */
 function resumen(){
@@ -583,7 +657,15 @@ function pintaCiclo(){
     h+='</div>';
   }
   $('#ciCuerpo').innerHTML=h;
-  const bp=$('#bPico'); if(bp) bp.onclick=async()=>{ const d=S.dias[c.pico.f]; d.pico=true; await API.call('apiSaveDay',S.token,d,resumen()); toast('Día pico confirmado.'); pintaTodo(); };
+  const bp=$('#bPico'); if(bp) bp.onclick=async()=>{
+    const d=S.dias[c.pico.f]; d.pico=true;
+    try{
+      const r=await API.call('apiSaveDay',S.token,d,resumen());
+      if(!r||!r.ok) throw new Error('no');
+      toast('Día pico confirmado.');
+    }catch(e){ d.pico=false; toast('No se pudo confirmar. Probá de nuevo.') }
+    pintaTodo();
+  };
   $$('#ciCuerpo .op[data-c]').forEach(b=>b.onclick=()=>{ S.verCiclo=+b.dataset.c; pintaCiclo() });
 }
 $$('#ciSel button').forEach(b=>b.onclick=()=>{ $$('#ciSel button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); S.hoja=b.dataset.h; pintaCiclo() });
